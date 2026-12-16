@@ -25,11 +25,22 @@ if (/<\/script/i.test(js) || /<\/script/i.test(state)) throw new Error("script c
 if (/<\/style/i.test(css)) throw new Error("style content contains </style");
 if (state) JSON.parse(state);
 
-const out = `<title>Padel Team Challenge</title>
+// Same document the organiser's view republishes (see buildDocument in src/artifact/bridge.ts).
+const out = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Padel Team Challenge</title>
+<meta name="claude:search" content="Live scoring app for a team padel tournament. The organiser enters match points on a tablet, players follow standings on their phones and a TV screen rotates live scores and tables. Works like a tournament scoreboard and leaderboard.">
 <style id="app-style">${css}</style>
+</head>
+<body>
 <div id="root"></div>
 <script type="application/json" id="app-state">${state}</script>
 <script type="module" id="app-bundle">${js}</script>
+</body>
+</html>
 `;
 writeFileSync("dist-artifact/padel-team-challenge.html", out);
 console.log(`dist-artifact/padel-team-challenge.html (${out.length} bytes${state ? ", with state" : ""})`);

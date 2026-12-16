@@ -61,6 +61,7 @@ export function buildDocument(state: TournamentState): string | null {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Padel Team Challenge</title>
+<meta name="claude:search" content="Live scoring app for a team padel tournament. The organiser enters match points on a tablet, players follow standings on their phones and a TV screen rotates live scores and tables. Works like a tournament scoreboard and leaderboard.">
 <style id="app-style">${style}<\/style>
 </head>
 <body>
