@@ -72,8 +72,8 @@ export default function CourtCard({ state, duel, onOpen, big, style }: Props) {
         {row(b?.name, total.b, lead === "b", lead === "a")}
       </div>
 
-      {/* The four matches at a glance */}
-      <div className={`grid grid-cols-4 border-t hairline ${big ? "gap-[0.6vw] pt-[0.9vh]" : "gap-1.5 pt-2.5"}`}>
+      {/* The matches at a glance: one row (TV, or four matches), else two rows of three */}
+      <div className={`grid ${duel.matches.length <= 4 ? "grid-cols-4" : big ? "grid-cols-6" : "grid-cols-3"} border-t hairline ${big ? "gap-[0.6vw] pt-[0.9vh]" : "gap-1.5 pt-2.5"}`}>
         {duel.matches.map((m, i) => {
           const current = i === idx && !duel.closed;
           return (

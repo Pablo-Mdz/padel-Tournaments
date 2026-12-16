@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { matchesCsv, standingsCsv } from "./export";
 import { BackupError, parseState, serializeBackup } from "./persistence";
 import { Action, reducer } from "./reducer";
-import { overallStandings, qualifyingStandings, round3Pairings, teamBreakdown } from "./standings";
+import { groupStandings, overallStandings, qualifyingStandings, round3Pairings, teamBreakdown } from "./standings";
 import {
   createInitialState,
   duelTotals,
@@ -332,16 +332,18 @@ describe("special cases", () => {
     expect(lineupValid(s.teams[0])).toBe(true);
     s = run(s, { type: "setPlayer", teamId: 1, playerId: "t1p2", gender: "M" });
     expect(lineupValid(s.teams[0])).toBe(false);
-    expect(lineup(s.teams[0], 0)).toEqual(["Woman 1"]);
+    expect(lineup(s.teams[0], "women")).toEqual(["Woman 1"]);
     s = run(s, { type: "addPoints", duelId: duelId(s, 1, 0), matchIndex: 0, side: "a", delta: 1 });
     expect(overallStandings(s)[0].pf).toBe(1);
   });
 
   it("gives the mixed line-ups", () => {
     const team = createInitialState(NOW).teams[0];
-    expect(lineup(team, 1)).toEqual(["Man 1", "Man 2"]);
-    expect(lineup(team, 2)).toEqual(["Man 1", "Woman 1"]);
-    expect(lineup(team, 3)).toEqual(["Man 2", "Woman 2"]);
+    expect(lineup(team, "men")).toEqual(["Man 1", "Man 2"]);
+    expect(lineup(team, "mixed1")).toEqual(["Man 1", "Woman 1"]);
+    expect(lineup(team, "mixed2")).toEqual(["Man 2", "Woman 2"]);
+    expect(lineup(team, "mixed3")).toEqual(["Man 1", "Woman 2"]);
+    expect(lineup(team, "mixed4")).toEqual(["Man 2", "Woman 1"]);
   });
 
   it("reset returns to a fresh tournament", () => {
@@ -373,7 +375,7 @@ describe("persistence & export", () => {
     s = simple(s, 2, 0, 5, 0);
     const b = teamBreakdown(s, 1);
     expect(b.byRound).toEqual([10, 5, 0]);
-    expect(b.byType).toEqual({ women: 6, men: 2, mixed1: 3, mixed2: 4 });
+    expect(b.byType).toEqual({ women: 6, men: 2, mixed1: 3, mixed2: 4, mixed3: 0, mixed4: 0 });
   });
 
   it("exports CSV with escaping and real court numbers", () => {
@@ -427,5 +429,120 @@ describe("club logo", () => {
     raw.settings.logo = "https://example.com/logo.png";
     expect(parseState(raw).settings.logo).toBeNull();
     expect(parseState(JSON.stringify(createInitialState(NOW))).settings.logo).toBeNull();
+  });
+});
+
+describe("groups format", () => {
+  const groupsState = () => createInitialState(NOW, 8, "groups");
+
+  /** Closes a duel with one total for each side, scored in the first match. */
+  const win = (s: TournamentState, r: RoundNo, c: number, a: number, b: number) =>
+    playDuel(s, r, c, [
+      [a, b],
+      [0, 0],
+      [0, 0],
+      [0, 0],
+      [0, 0],
+      [0, 0],
+    ]);
+
+  it("plays six matches per duel and four rounds", () => {
+    const s = groupsState();
+    expect(s.settings.format).toBe("groups");
+    expect(s.settings.matchMinutes).toEqual([10, 10, 10, 15]);
+    expect(duelsOfRound(s, 1)[0].matches.map((m) => m.type)).toEqual([
+      "women",
+      "men",
+      "mixed1",
+      "mixed2",
+      "mixed3",
+      "mixed4",
+    ]);
+    expect(duelsOfRound(s, 4)).toHaveLength(4);
+  });
+
+  it("schedules a round robin inside each group", () => {
+    const s = groupsState();
+    expect(duelsOfRound(s, 1).map((d) => [d.teamA, d.teamB])).toEqual([[1, 2], [3, 4], [5, 6], [7, 8]]);
+    expect(duelsOfRound(s, 2).map((d) => [d.teamA, d.teamB])).toEqual([[1, 3], [2, 4], [5, 7], [6, 8]]);
+    expect(duelsOfRound(s, 3).map((d) => [d.teamA, d.teamB])).toEqual([[1, 4], [2, 3], [5, 8], [6, 7]]);
+    expect(duelsOfRound(s, 4).every((d) => d.teamA == null && d.teamB == null)).toBe(true);
+    // Every pair inside a group meets exactly once.
+    const met = new Set(
+      [1, 2, 3].flatMap((r) => duelsOfRound(s, r as RoundNo).map((d) => `${d.teamA}-${d.teamB}`)),
+    );
+    expect(met.size).toBe(12);
+    for (const [a, b] of [[1, 2], [1, 3], [1, 4], [2, 3], [2, 4], [3, 4], [5, 6], [5, 7], [5, 8], [6, 7], [6, 8], [7, 8]]) {
+      expect(met.has(`${a}-${b}`)).toBe(true);
+    }
+  });
+
+  /** Group A ends 1,2,3,4 by points; group B ends 8,7,6,5. */
+  const playGroups = () => {
+    let s = groupsState();
+    s = win(s, 1, 0, 30, 10); // 1 v 2
+    s = win(s, 1, 1, 20, 15); // 3 v 4
+    s = win(s, 1, 2, 5, 40); // 5 v 6
+    s = win(s, 1, 3, 10, 45); // 7 v 8
+    s = win(s, 2, 0, 30, 10); // 1 v 3
+    s = win(s, 2, 1, 25, 5); // 2 v 4
+    s = win(s, 2, 2, 5, 30); // 5 v 7
+    s = win(s, 2, 3, 10, 45); // 6 v 8
+    s = win(s, 3, 0, 30, 10); // 1 v 4
+    s = win(s, 3, 1, 20, 22); // 2 v 3
+    s = win(s, 3, 2, 5, 40); // 5 v 8
+    s = win(s, 3, 3, 10, 30); // 6 v 7
+    return run(s, { type: "closeRound", round: 1 }, { type: "closeRound", round: 2 }, { type: "closeRound", round: 3 });
+  };
+
+  it("builds the placement round from the group tables", () => {
+    const s = playGroups();
+    expect(groupStandings(s, "A").map((r) => r.teamId)).toEqual([1, 2, 3, 4]);
+    expect(groupStandings(s, "B").map((r) => r.teamId)).toEqual([8, 7, 6, 5]);
+    expect(duelsOfRound(s, 4).map((d) => [d.teamA, d.teamB])).toEqual([[1, 8], [2, 7], [3, 6], [4, 5]]);
+  });
+
+  it("ranks by the placement duels, not by total points", () => {
+    let s = playGroups();
+    s = win(s, 4, 0, 10, 20); // 8 beats 1 → champion
+    s = win(s, 4, 1, 30, 5); // 2 beats 7 → 3rd
+    s = win(s, 4, 2, 0, 5); // 6 beats 3 → 5th
+    s = win(s, 4, 3, 12, 12); // draw: 4 had 30 in the groups, 5 had 15 → 4 is 7th
+    s = run(s, { type: "closeRound", round: 4 });
+    expect(overallStandings(s).map((r) => r.teamId)).toEqual([8, 1, 2, 7, 6, 3, 4, 5]);
+    expect(overallStandings(s).some((r) => r.unresolvedTie)).toBe(false);
+  });
+
+  it("keeps the placement pairings in step with a late group correction", () => {
+    let s = playGroups();
+    // Correct 1 v 4 so that team 4 jumps team 1 at the top of group A.
+    s = run(s, { type: "setScore", duelId: duelId(s, 3, 0), matchIndex: 0, a: 0, b: 90 });
+    expect(groupStandings(s, "A")[0].teamId).toBe(4);
+    expect(duelsOfRound(s, 4)[0]).toMatchObject({ teamA: 4, teamB: 8 });
+  });
+
+  it("switching format rebuilds the schedule and keeps the players", () => {
+    let s = run(createInitialState(NOW), { type: "setTeamName", teamId: 1, name: "Beauties and Beasts" });
+    s = simple(s, 1, 0, 10, 5);
+    s = run(s, { type: "setFormat", format: "groups" });
+    expect(s.teams[0].name).toBe("Beauties and Beasts");
+    expect(s.duels.every((d) => d.matches.length === 6 && d.matches.every((m) => m.score.a === 0))).toBe(true);
+    expect(duelsOfRound(s, 4)).toHaveLength(4);
+    s = run(s, { type: "setFormat", format: "tennessee" });
+    expect(s.duels.every((d) => d.round <= 3 && d.matches.length === 4)).toBe(true);
+  });
+
+  it("round-trips through a backup", () => {
+    const s = playGroups();
+    const back = parseState(serializeBackup(s));
+    expect(back.settings.format).toBe("groups");
+    expect(back.duels).toEqual(s.duels);
+    expect(back.roundClosed).toEqual([true, true, true, false]);
+  });
+
+  it("exports one column per round and per match type", () => {
+    const header = standingsCsv(playGroups()).split("\r\n")[0];
+    expect(header).toContain("Placement round");
+    expect(header).toContain("Mixed 4");
   });
 });

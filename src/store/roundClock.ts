@@ -14,7 +14,7 @@ export function takeLegacyClock(): RoundClock | null {
     const startedAt = typeof c.startedAt === "number" ? c.startedAt : null;
     const elapsedMs = typeof c.elapsedMs === "number" && c.elapsedMs > 0 ? c.elapsedMs : 0;
     if (startedAt == null && elapsedMs === 0) return null;
-    const round = c.round === 2 || c.round === 3 ? c.round : 1;
+    const round = c.round === 2 || c.round === 3 || c.round === 4 ? c.round : 1;
     return { startedAt, elapsedMs, minutes: typeof c.minutes === "number" ? c.minutes : null, round };
   } catch {
     return null;

@@ -35,6 +35,18 @@ export const t = {
 
   court: (n: number) => `Court ${n}`,
   round: (n: number) => `Round ${n}`,
+  placementRound: "Placement round",
+  placementShort: "Placement",
+  group: (g: string) => `Group ${g}`,
+  place: (n: number) => `Place ${n}`,
+  places: (a: number, b: number) => `Places ${a}/${b}`,
+
+  formats: {
+    tennessee: "Tennessee",
+    groups: "Groups + placement",
+    tennesseeHint: "3 rounds · 4 matches per duel · the most points over the day wins",
+    groupsHint: "2 groups of 4 · 3 group rounds + placement round · 6 matches per duel",
+  },
   team: "Team",
   vs: "vs",
   tbd: "TBD",
@@ -45,6 +57,8 @@ export const t = {
     men: "Men",
     mixed1: "Mixed 1",
     mixed2: "Mixed 2",
+    mixed3: "Mixed 3",
+    mixed4: "Mixed 4",
   } satisfies Record<MatchType, string>,
   mixed: "Mixed",
 
@@ -72,6 +86,7 @@ export const t = {
         ? `Close round ${n}? ${open} duel(s) are still open and will be closed with their current score.`
         : `Close round ${n}?`,
     confirmCloseRound2Extra: "The round 3 pairings will be generated from the qualifying table.",
+    confirmCloseGroupsExtra: "The placement round will be generated from the group tables: 1st plays 1st, 2nd plays 2nd, and so on.",
     walkover: "Walkover",
     walkoverNoShow: (team: string) => `${team} did not show up`,
     walkoverNone: "No walkover",
@@ -108,6 +123,13 @@ export const t = {
     sharedHint: "Players and the TV see this clock; only you can control it.",
   },
 
+  placement: {
+    title: "Placement round pairings",
+    auto: "Generated automatically from the group tables: 1st A v 1st B for the title, 2nd v 2nd for 3rd place, and so on.",
+    notYet: "The pairings are generated when group round 3 is closed.",
+    unresolved: "There is an unresolved tie in a group table. Resolve it in Standings or set the pairings by hand.",
+  },
+
   round3: {
     title: "Round 3 pairings",
     auto: "Generated automatically from the qualifying table: 1st plays 2nd, 3rd plays 4th, and so on.",
@@ -123,6 +145,9 @@ export const t = {
     overallHint: "Total points over all 3 rounds – this table decides the champion.",
     qualifyingTitle: "Qualifying table",
     qualifyingHint: "Rounds 1–2 · sets the round 3 pairings",
+    finalRankingTitle: "Final ranking",
+    finalRankingHint: "Places 1–8 are decided in the placement round: 1st v 1st for the title, 2nd v 2nd for 3rd place, and so on.",
+    groupHint: "Group rounds 1–3 · sets the placement round",
     pos: "#",
     team: "Team",
     played: "P",
@@ -157,6 +182,12 @@ export const t = {
     logoRemove: "Remove",
     logoTooLarge: "That image is too heavy. Try a smaller one, or an SVG.",
     logoUnreadable: "That file could not be read as an image.",
+    format: "Tournament format",
+    formatHint: "Changing the format clears all results and rebuilds the schedule. Teams and players are kept.",
+    formatApply: (name: string) => `Switch to ${name}`,
+    formatConfirm: (name: string) =>
+      `Switch to ${name}? All results entered so far are deleted, and the match lengths and schedule are reset to that format's defaults.`,
+    formatOnlyEight: "This format is played with 8 teams.",
     teamCount: "Number of teams",
     teamCountHint: "Changing this clears all results and rebuilds the schedule.",
     teamCountApply: (n: number) => `Play with ${n} teams`,
@@ -201,12 +232,14 @@ export const t = {
     exportMatchesCsv: "Export all matches (CSV)",
     exportJson: "Export JSON",
     provisional: "Provisional – round 3 is not closed yet.",
+    provisionalPlacement: "Provisional – the placement round is not closed yet.",
   },
 
   display: {
     live: "Live",
     liveScores: "Live scores",
     qualifying: "Qualifying table",
+    groups: "Group tables",
     currentMatch: "Now",
     finished: "Finished",
     notStarted: "Not started",

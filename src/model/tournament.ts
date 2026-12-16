@@ -1,7 +1,9 @@
+import { FormatSpec, TENNESSEE_SPEC, spec, specOf } from "./formatSpec";
 import {
   Duel,
-  MATCH_TYPES,
+  FormatId,
   Match,
+  MatchType,
   Player,
   RoundClock,
   RoundNo,
@@ -12,22 +14,15 @@ import {
 } from "./types";
 
 export const DEFAULT_SETTINGS: Settings = {
+  format: "tennessee",
   title: "Padel Team Challenge",
   subtitle: "4PADEL Berlin",
   date: "Saturday, 31.10.2026",
   teamCount: 8,
   courts: [2, 3, 4, 5],
   logo: null,
-  matchMinutes: [15, 15, 20],
-  schedule: [
-    { from: "11:45", to: "12:00", label: "Check-in" },
-    { from: "12:00", to: "13:00", label: "Round 1" },
-    { from: "13:00", to: "13:15", label: "Break" },
-    { from: "13:15", to: "14:15", label: "Round 2" },
-    { from: "14:15", to: "14:30", label: "Break & standings" },
-    { from: "14:30", to: "15:50", label: "Round 3" },
-    { from: "15:50", to: "16:00", label: "Award ceremony" },
-  ],
+  matchMinutes: [...TENNESSEE_SPEC.defaultMatchMinutes],
+  schedule: structuredClone(TENNESSEE_SPEC.defaultSchedule),
 };
 
 /** Two teams per duel, one duel per court. */
@@ -54,22 +49,22 @@ export function fitCourts(courts: number[], count: number): number[] {
   return out;
 }
 
-export function emptyMatches(): Match[] {
-  return MATCH_TYPES.map((type) => ({
+export function emptyMatches(types: readonly MatchType[] = TENNESSEE_SPEC.matchTypes): Match[] {
+  return types.map((type) => ({
     type,
     score: { a: 0, b: 0 },
     closed: false,
   }));
 }
 
-function emptyDuel(round: RoundNo, courtIndex: number): Duel {
+function emptyDuel(round: RoundNo, courtIndex: number, types: readonly MatchType[]): Duel {
   return {
     id: `r${round}c${courtIndex}`,
     round,
     courtIndex,
     teamA: null,
     teamB: null,
-    matches: emptyMatches(),
+    matches: emptyMatches(types),
     closed: false,
     walkover: null,
   };
@@ -110,32 +105,101 @@ export function schedulePairings(teamIds: number[], round: 1 | 2): Pair[] {
   return out;
 }
 
+/**
+ * Group stage schedule: every team meets the other teams of its group once.
+ * A group of four plays a full round robin in three rounds (circle method).
+ * Returns the pairs of one round, for one group.
+ */
+export function groupRoundPairings(group: number[], round: number): Pair[] {
+  const n = group.length;
+  if (n < 2) return [];
+  if (n === 4) {
+    // 1v2 3v4 · 1v3 2v4 · 1v4 2v3 – the order the players are told.
+    const table: Array<Array<[number, number]>> = [
+      [[0, 1], [2, 3]],
+      [[0, 2], [1, 3]],
+      [[0, 3], [1, 2]],
+    ];
+    return (table[(round - 1) % 3] ?? []).map(([i, j]) => [group[i], group[j]] as Pair);
+  }
+  // Any other size: circle method, the first team stays and the others rotate.
+  const ids = n % 2 === 0 ? [...group] : [...group, -1];
+  const m = ids.length;
+  const rest = ids.slice(1);
+  const k = (round - 1) % (m - 1);
+  const line = [ids[0], ...rest.slice(rest.length - k), ...rest.slice(0, rest.length - k)];
+  const pairs: Pair[] = [];
+  for (let i = 0; i < m / 2; i++) {
+    const p: Pair = [line[i], line[m - 1 - i]];
+    if (p[0] !== -1 && p[1] !== -1) pairs.push(p[0] < p[1] ? p : [p[1], p[0]]);
+  }
+  return pairs.sort((x, y) => x[0] - y[0]);
+}
+
 /** Team ids in playing order. */
 export function teamIds(state: TournamentState): number[] {
   return state.teams.map((t) => t.id).sort((x, y) => x - y);
 }
 
+export type GroupId = "A" | "B";
+export const GROUP_IDS: readonly GroupId[] = ["A", "B"];
+
+/** Groups format: the first half of the teams is group A, the second half group B. */
+export function groupTeams(state: TournamentState, group: GroupId): number[] {
+  const ids = teamIds(state);
+  const half = Math.ceil(ids.length / 2);
+  return group === "A" ? ids.slice(0, half) : ids.slice(half);
+}
+
+export function groupOf(state: TournamentState, teamId: number): GroupId | null {
+  if (!spec(state).groups) return null;
+  return groupTeams(state, "A").includes(teamId) ? "A" : "B";
+}
+
+/** Pairings of a qualifying round, court by court. */
+export function qualifyingPairings(state: TournamentState, round: RoundNo): Pair[] {
+  const s = spec(state);
+  if (!s.qualifyingRounds.includes(round)) return [];
+  if (s.groups) {
+    return [
+      ...groupRoundPairings(groupTeams(state, "A"), round),
+      ...groupRoundPairings(groupTeams(state, "B"), round),
+    ];
+  }
+  return schedulePairings(teamIds(state), round as 1 | 2);
+}
+
 /** One empty duel per round and court. */
-export function emptyDuels(teamCount: number): Duel[] {
+export function emptyDuels(teamCount: number, format: FormatId | FormatSpec = "tennessee"): Duel[] {
+  const s = typeof format === "string" ? specOf(format) : format;
   const duels: Duel[] = [];
-  for (const round of [1, 2, 3] as RoundNo[]) {
-    for (let c = 0; c < courtCount(teamCount); c++) duels.push(emptyDuel(round, c));
+  for (const round of s.rounds) {
+    for (let c = 0; c < courtCount(teamCount); c++) duels.push(emptyDuel(round, c, s.matchTypes));
   }
   return duels;
 }
 
-export function createInitialState(now = Date.now(), teamCount: TeamCount = DEFAULT_SETTINGS.teamCount): TournamentState {
+export function createInitialState(
+  now = Date.now(),
+  teamCount: TeamCount = DEFAULT_SETTINGS.teamCount,
+  format: FormatId = DEFAULT_SETTINGS.format,
+): TournamentState {
+  const s = specOf(format);
+  const count = s.teamCounts.includes(teamCount) ? teamCount : s.teamCounts[0];
   const settings = structuredClone(DEFAULT_SETTINGS);
-  settings.teamCount = teamCount;
-  settings.courts = fitCourts(settings.courts, courtCount(teamCount));
+  settings.format = format;
+  settings.teamCount = count;
+  settings.courts = fitCourts(settings.courts, courtCount(count));
+  settings.matchMinutes = [...s.defaultMatchMinutes];
+  settings.schedule = structuredClone(s.defaultSchedule);
   const state: TournamentState = {
     version: 1,
     rev: 0,
     updatedAt: now,
     settings,
-    teams: createTeams(teamCount),
-    duels: emptyDuels(teamCount),
-    roundClosed: [false, false, false],
+    teams: createTeams(count),
+    duels: emptyDuels(count, s),
+    roundClosed: [false, false, false, false],
     round3Edited: false,
     manualOrder: {},
     roundClock: freshRoundClock(1),
@@ -148,15 +212,15 @@ export function duelHasStarted(d: Duel): boolean {
 }
 
 /**
- * Rebuilds the round 1–2 pairings from the list of teams.
+ * Rebuilds the qualifying (or group) pairings from the list of teams.
  * Duels that already started are left untouched.
  */
 export function applySchedule(state: TournamentState): TournamentState {
-  const ids = teamIds(state);
-  const byRound = { 1: schedulePairings(ids, 1), 2: schedulePairings(ids, 2) };
+  const s = spec(state);
+  const byRound = new Map(s.qualifyingRounds.map((r) => [r, qualifyingPairings(state, r)]));
   const duels = state.duels.map((d) => {
-    if (d.round === 3 || duelHasStarted(d)) return d;
-    const pair = byRound[d.round as 1 | 2][d.courtIndex];
+    if (!byRound.has(d.round) || duelHasStarted(d)) return d;
+    const pair = byRound.get(d.round)![d.courtIndex];
     return { ...d, teamA: pair?.[0] ?? null, teamB: pair?.[1] ?? null };
   });
   return { ...state, duels };
@@ -200,22 +264,28 @@ export function lineupValid(team: Team): boolean {
 
 /**
  * Which players of a team play which match.
- * Women: both women, Men: both men, Mixed 1: man 1 + woman 1, Mixed 2: man 2 + woman 2.
+ * Women: both women, Men: both men, Mixed 1: man 1 + woman 1, Mixed 2: man 2 + woman 2,
+ * Mixed 3: man 1 + woman 2, Mixed 4: man 2 + woman 1.
  * With an incomplete line-up (e.g. injury) the available names are shown; nothing blocks.
  */
-export function lineup(team: Team | undefined, matchIndex: number): string[] {
+export function lineup(team: Team | undefined, type: MatchType | undefined): string[] {
   if (!team) return [];
   const women = team.players.filter((p) => p.gender === "F").map((p) => p.name);
   const men = team.players.filter((p) => p.gender === "M").map((p) => p.name);
-  switch (MATCH_TYPES[matchIndex]) {
+  const pair = (m: string | undefined, w: string | undefined) => [m, w].filter((n): n is string => !!n);
+  switch (type) {
     case "women":
       return women.slice(0, 2);
     case "men":
       return men.slice(0, 2);
     case "mixed1":
-      return [men[0], women[0]].filter((n): n is string => !!n);
+      return pair(men[0], women[0]);
     case "mixed2":
-      return [men[1], women[1]].filter((n): n is string => !!n);
+      return pair(men[1], women[1]);
+    case "mixed3":
+      return pair(men[0], women[1]);
+    case "mixed4":
+      return pair(men[1], women[0]);
     default:
       return [];
   }
@@ -225,10 +295,10 @@ export function timerElapsedMs(t: { startedAt: number | null; elapsedMs: number 
   return t.elapsedMs + (t.startedAt != null ? Math.max(0, now - t.startedAt) : 0);
 }
 
-/** Round currently being played: first one not closed (otherwise 3). */
+/** Round currently being played: first one of the format not closed (otherwise the last). */
 export function activeRound(state: TournamentState): RoundNo {
-  const idx = state.roundClosed.findIndex((c) => !c);
-  return (idx === -1 ? 3 : idx + 1) as RoundNo;
+  const rounds = spec(state).rounds;
+  return rounds.find((r) => !state.roundClosed[r - 1]) ?? rounds[rounds.length - 1];
 }
 
 export function freshRoundClock(round: RoundNo): RoundClock {
@@ -242,7 +312,7 @@ export function roundClockTouched(c: RoundClock): boolean {
 
 /**
  * Length of the round clock. An untouched clock follows the round on screen
- * (15 min, round 3: 20 min) unless a length was picked by hand.
+ * (the round's match length from the settings) unless a length was picked by hand.
  */
 export function roundClockMinutes(state: TournamentState, viewedRound?: RoundNo): number {
   const c = state.roundClock;

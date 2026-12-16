@@ -4,9 +4,11 @@ import { LogoError, readLogoFile } from "../logo";
 import { Icon, Notice, PageTitle, Segmented, stagger } from "../components/ui";
 import { downloadFile, timestamp } from "../download";
 import { t } from "../i18n/texts";
+import { spec, specOf } from "../model/formatSpec";
+import { roundName } from "../model/labels";
 import { parseState, serializeBackup } from "../model/persistence";
-import { lineupValid } from "../model/tournament";
-import { Gender, Settings, TEAM_COUNTS, Team, TeamCount, TournamentState } from "../model/types";
+import { groupOf, lineupValid } from "../model/tournament";
+import { FORMAT_IDS, FormatId, Gender, Settings, Team, TeamCount, TournamentState } from "../model/types";
 import { dispatch, useTournament } from "../store/store";
 
 export default function SetupPage() {
@@ -26,17 +28,62 @@ export default function SetupPage() {
 
       <section className="flex flex-col gap-3">
         <SectionHeader title={t.setup.teams} note={t.setup.teamsLocked} />
+        <FormatPicker state={state} />
         <TeamCountPicker state={state} />
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
           {state.teams.map((team, i) => (
-            <TeamEditor key={team.id} team={team} index={i} />
+            <TeamEditor key={team.id} team={team} index={i} group={groupOf(state, team.id)} />
           ))}
         </div>
       </section>
 
       <BackupSection state={state} />
-      <SettingsSection settings={state.settings} />
+      <SettingsSection state={state} />
       <ResetSection />
+    </div>
+  );
+}
+
+/** Tournament format. Switching rebuilds the schedule and wipes the results, so it is confirmed first. */
+function FormatPicker({ state }: { state: TournamentState }) {
+  const [pending, setPending] = useState<FormatId | null>(null);
+  const current = state.settings.format;
+  return (
+    <div className="card flex flex-col gap-3 p-4">
+      <Segmented<FormatId>
+        label={t.setup.format}
+        size="lg"
+        className="w-full sm:max-w-[520px]"
+        value={current}
+        onChange={(f) => (f === current ? undefined : setPending(f))}
+        options={FORMAT_IDS.map((f) => ({ value: f, label: t.formats[f] }))}
+      />
+      <p className="px-1 text-[13px] text-ink2">
+        {current === "groups" ? t.formats.groupsHint : t.formats.tennesseeHint} · {t.setup.formatHint}
+      </p>
+      {pending != null && (
+        <Notice
+          tone="bad"
+          actions={
+            <>
+              <button className="btn-gray" onClick={() => setPending(null)}>
+                {t.cancel}
+              </button>
+              <button
+                className="btn-danger"
+                onClick={() => {
+                  dispatch({ type: "setFormat", format: pending });
+                  setPending(null);
+                }}
+              >
+                {t.setup.formatApply(t.formats[pending])}
+              </button>
+            </>
+          }
+        >
+          {t.setup.formatConfirm(t.formats[pending])}
+        </Notice>
+      )}
     </div>
   );
 }
@@ -45,6 +92,10 @@ export default function SetupPage() {
 function TeamCountPicker({ state }: { state: TournamentState }) {
   const [pending, setPending] = useState<TeamCount | null>(null);
   const current = state.teams.length as TeamCount;
+  const counts = spec(state).teamCounts;
+  if (counts.length < 2) {
+    return <p className="px-1 text-[13px] text-ink2">{t.setup.formatOnlyEight}</p>;
+  }
   return (
     <div className="card flex flex-col gap-3 p-4">
       <Segmented<TeamCount>
@@ -53,7 +104,7 @@ function TeamCountPicker({ state }: { state: TournamentState }) {
         className="w-full sm:max-w-[420px]"
         value={current}
         onChange={(n) => (n === current ? undefined : setPending(n))}
-        options={TEAM_COUNTS.map((n) => ({ value: n, label: String(n) }))}
+        options={counts.map((n) => ({ value: n, label: String(n) }))}
       />
       <p className="px-1 text-[13px] text-ink2">{t.setup.teamCountHint}</p>
       {pending != null && (
@@ -141,7 +192,7 @@ function SectionHeader({ title, note }: { title: string; note?: string }) {
   );
 }
 
-function TeamEditor({ team, index }: { team: Team; index: number }) {
+function TeamEditor({ team, index, group }: { team: Team; index: number; group: string | null }) {
   const valid = lineupValid(team);
   return (
     <div
@@ -152,6 +203,7 @@ function TeamEditor({ team, index }: { team: Team; index: number }) {
         <span className="num grid h-9 w-9 shrink-0 place-items-center rounded-[11px] bg-navy text-[17px] text-yellow">
           {team.id}
         </span>
+        {group && <span className="chip bg-fill/[0.14] text-ink2">{t.group(group)}</span>}
       </div>
       <label>
         <span className="label">{t.setup.teamName}</span>
@@ -204,7 +256,9 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function SettingsSection({ settings }: { settings: Settings }) {
+function SettingsSection({ state }: { state: TournamentState }) {
+  const settings = state.settings;
+  const fs = specOf(settings.format);
   const update = (s: Partial<Settings>) => dispatch({ type: "updateSettings", settings: s });
   return (
     <section className="flex flex-col gap-3">
@@ -246,8 +300,8 @@ function SettingsSection({ settings }: { settings: Settings }) {
           </div>
           <div>
             <span className="label">{t.setup.matchMinutes}</span>
-            <div className="grid grid-cols-3 gap-2">
-              {settings.matchMinutes.map((m, i) => (
+            <div className={`grid gap-2 ${fs.rounds.length > 3 ? "grid-cols-4" : "grid-cols-3"}`}>
+              {fs.rounds.map((r) => ({ m: settings.matchMinutes[r - 1], i: r - 1 })).map(({ m, i }) => (
                 <label key={i} className="flex flex-col items-center gap-1">
                   <input
                     type="number"
@@ -261,7 +315,7 @@ function SettingsSection({ settings }: { settings: Settings }) {
                       update({ matchMinutes });
                     }}
                   />
-                  <span className="text-[12px] text-ink2">{t.round(i + 1)}</span>
+                  <span className="text-[12px] text-ink2">{roundName(state, (i + 1) as 1 | 2 | 3 | 4)}</span>
                 </label>
               ))}
             </div>

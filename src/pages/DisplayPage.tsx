@@ -6,8 +6,10 @@ import { RoundClockTV } from "../components/RoundClock";
 import StandingsTable from "../components/StandingsTable";
 import { Icon, stagger } from "../components/ui";
 import { t } from "../i18n/texts";
-import { overallStandings, qualifyingStandings } from "../model/standings";
-import { activeRound, duelsOfRound } from "../model/tournament";
+import { spec } from "../model/formatSpec";
+import { roundName } from "../model/labels";
+import { groupStandings, overallStandings, qualifyingStandings } from "../model/standings";
+import { GROUP_IDS, activeRound, duelsOfRound } from "../model/tournament";
 import { TournamentState } from "../model/types";
 import { goBack } from "../router";
 import { useNow, useSessionState } from "../store/hooks";
@@ -63,12 +65,18 @@ export default function DisplayPage() {
   const item = currentScheduleItem(state, now);
   const clock = new Date(now).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   const kind = SLIDES[slide % SLIDES.length] ?? "live";
+  const fs = spec(state);
+  const finished = state.roundClosed[fs.finalRound - 1];
   const title =
     kind === "live"
-      ? `${t.display.liveScores} · ${t.round(round)}`
+      ? `${t.display.liveScores} · ${roundName(state, round)}`
       : kind === "overall"
-        ? t.standings.overallTitle
-        : t.display.qualifying;
+        ? fs.groups
+          ? t.standings.finalRankingTitle
+          : t.standings.overallTitle
+        : fs.groups
+          ? t.display.groups
+          : t.display.qualifying;
 
   return (
     <div
@@ -154,10 +162,35 @@ export default function DisplayPage() {
         {kind === "overall" && (
           <div className="relative h-full overflow-hidden rounded-[2.4vh] bg-white/[0.07] px-[2vw] py-[1.5vh] ring-1 ring-white/10 backdrop-blur">
             <span aria-hidden className="absolute inset-x-0 top-0 h-[0.6vh] bg-yellow" />
-            <StandingsTable state={state} rows={overallStandings(state)} context="overall" big highlightLeader />
+            <StandingsTable
+              state={state}
+              rows={overallStandings(state)}
+              context="overall"
+              big
+              highlightLeader={!fs.groups || finished}
+            />
           </div>
         )}
-        {kind === "qualifying" && (
+        {kind === "qualifying" && fs.groups && (
+          <div className="grid h-full grid-cols-2 gap-[1.6vw]">
+            {GROUP_IDS.map((g) => (
+              <div
+                key={g}
+                className="relative h-full overflow-hidden rounded-[2.4vh] bg-white/[0.07] px-[2vw] py-[1.5vh] ring-1 ring-white/10 backdrop-blur"
+              >
+                <div className="mb-[0.5vh] text-[2.7vh] font-bold text-yellow">{t.group(g)}</div>
+                <StandingsTable
+                  state={state}
+                  rows={groupStandings(state, g)}
+                  context={g === "A" ? "groupA" : "groupB"}
+                  big
+                  columns="points"
+                />
+              </div>
+            ))}
+          </div>
+        )}
+        {kind === "qualifying" && !fs.groups && (
           <div className="relative h-full overflow-hidden rounded-[2.4vh] bg-white/[0.07] px-[2vw] py-[1.5vh] ring-1 ring-white/10 backdrop-blur">
             <StandingsTable
               state={state}

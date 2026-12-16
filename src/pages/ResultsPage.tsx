@@ -2,15 +2,18 @@ import { Icon, Notice, Num, PageTitle, stagger } from "../components/ui";
 import { downloadFile, timestamp } from "../download";
 import { t } from "../i18n/texts";
 import { matchesCsv, resultsJson, standingsCsv } from "../model/export";
+import { spec } from "../model/formatSpec";
+import { roundName } from "../model/labels";
 import { overallStandings, teamBreakdown } from "../model/standings";
 import { teamById } from "../model/tournament";
-import { MATCH_TYPES } from "../model/types";
 import { useTournament } from "../store/store";
 
 export default function ResultsPage() {
   const state = useTournament();
   const rows = overallStandings(state);
-  const final = state.roundClosed[2];
+  const fs = spec(state);
+  const final = state.roundClosed[fs.finalRound - 1];
+  const mixedTypes = fs.matchTypes.filter((m) => m.startsWith("mixed"));
   const stamp = timestamp();
   const th = "whitespace-nowrap px-2 py-2.5 text-[12px] font-semibold uppercase tracking-[0.06em] text-ink2";
   const td = "px-2 py-3 text-center tabular-nums text-[15px] text-ink2";
@@ -39,7 +42,7 @@ export default function ResultsPage() {
         </button>
       </PageTitle>
 
-      {!final && <Notice tone="info">{t.results.provisional}</Notice>}
+      {!final && <Notice tone="info">{fs.groups ? t.results.provisionalPlacement : t.results.provisional}</Notice>}
 
       <div className="card overflow-x-auto p-2 sm:p-3">
         <table className="w-full min-w-[760px] border-collapse">
@@ -48,10 +51,12 @@ export default function ResultsPage() {
               <th className={`${th} text-left`}>{t.standings.pos}</th>
               <th className={`${th} text-left`}>{t.standings.team}</th>
               <th className={`${th} text-right`}>{t.results.total}</th>
-              <th className={th}>{t.round(1)}</th>
-              <th className={th}>{t.round(2)}</th>
-              <th className={th}>{t.round(3)}</th>
-              {MATCH_TYPES.map((m) => (
+              {fs.rounds.map((r) => (
+                <th key={r} className={th}>
+                  {roundName(state, r)}
+                </th>
+              ))}
+              {fs.matchTypes.map((m) => (
                 <th key={m} className={th}>
                   {t.matchTypes[m]}
                 </th>
@@ -65,7 +70,7 @@ export default function ResultsPage() {
             {rows.map((r, i) => {
               const team = teamById(state, r.teamId);
               const b = teamBreakdown(state, r.teamId);
-              const top = i === 0 && r.pf > 0;
+              const top = i === 0 && (fs.groups ? final : r.pf > 0);
               return (
                 <tr
                   key={r.teamId}
@@ -98,12 +103,12 @@ export default function ResultsPage() {
                       {p}
                     </td>
                   ))}
-                  {MATCH_TYPES.map((m) => (
+                  {fs.matchTypes.map((m) => (
                     <td key={m} className={td}>
                       {b.byType[m]}
                     </td>
                   ))}
-                  <td className={`${td} font-semibold text-ink`}>{b.byType.mixed1 + b.byType.mixed2}</td>
+                  <td className={`${td} font-semibold text-ink`}>{mixedTypes.reduce((sum, m) => sum + b.byType[m], 0)}</td>
                   <td className={td}>{r.pa}</td>
                   <td className={`${td} font-semibold ${r.diff > 0 ? "!text-good" : ""}`}>
                     {r.diff > 0 ? `+${r.diff}` : r.diff}

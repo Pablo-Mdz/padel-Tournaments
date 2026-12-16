@@ -1,4 +1,5 @@
-import { round3Pairings } from "./standings";
+import { spec, specOf } from "./formatSpec";
+import { finalPairings } from "./standings";
 import {
   applySchedule,
   courtCount,
@@ -12,6 +13,7 @@ import {
 } from "./tournament";
 import {
   Duel,
+  FormatId,
   Gender,
   TeamCount,
   Match,
@@ -27,6 +29,7 @@ export type Action =
   | { type: "setTeamName"; teamId: number; name: string }
   | { type: "setPlayer"; teamId: number; playerId: string; name?: string; gender?: Gender }
   | { type: "setTeamCount"; teamCount: TeamCount }
+  | { type: "setFormat"; format: FormatId }
   | { type: "updateSettings"; settings: Partial<Settings> }
   | { type: "addPoints"; duelId: string; matchIndex: number; side: Side; delta: number }
   | { type: "setScore"; duelId: string; matchIndex: number; a: number; b: number }
@@ -62,18 +65,20 @@ function mapMatch(state: TournamentState, id: string, i: number, fn: (m: Match, 
 const clampScore = (n: number) => (Number.isFinite(n) ? Math.max(0, Math.round(n)) : 0);
 
 /**
- * Keeps the round 3 pairings up to date while round 2 is closed, the organiser
- * has not edited them by hand and no round 3 duel has started. This way a late
- * correction in rounds 1–2 is reflected automatically.
+ * Keeps the final round's pairings (Tennessee: round 3, groups: placement round)
+ * up to date while the round before it is closed, the organiser has not edited
+ * them by hand and no duel of the final round has started. This way a late
+ * correction in an earlier round is reflected automatically.
  */
-export function syncRound3(state: TournamentState): TournamentState {
-  if (!state.roundClosed[1] || state.round3Edited) return state;
-  const r3 = duelsOfRound(state, 3);
-  if (r3.some(duelHasStarted)) return state;
-  const { pairs } = round3Pairings(state);
+export function syncFinalRound(state: TournamentState): TournamentState {
+  const { finalRound } = spec(state);
+  if (!state.roundClosed[finalRound - 2] || state.round3Edited) return state;
+  const finals = duelsOfRound(state, finalRound);
+  if (finals.some(duelHasStarted)) return state;
+  const { pairs } = finalPairings(state);
   let changed = false;
   const duels = state.duels.map((d) => {
-    if (d.round !== 3) return d;
+    if (d.round !== finalRound) return d;
     const [teamA, teamB] = pairs[d.courtIndex] ?? [null, null];
     if (d.teamA === teamA && d.teamB === teamB) return d;
     changed = true;
@@ -81,6 +86,9 @@ export function syncRound3(state: TournamentState): TournamentState {
   });
   return changed ? { ...state, duels } : state;
 }
+
+/** @deprecated use `syncFinalRound`. */
+export const syncRound3 = syncFinalRound;
 
 function apply(state: TournamentState, action: Action, now: number): TournamentState {
   switch (action.type) {
@@ -106,17 +114,44 @@ function apply(state: TournamentState, action: Action, now: number): TournamentS
 
     case "setTeamCount": {
       const count = action.teamCount;
-      if (count === state.teams.length) return state;
+      if (count === state.teams.length || !spec(state).teamCounts.includes(count)) return state;
       // Team names and players already typed in are kept; extra teams are dropped.
       const teams = Array.from({ length: count }, (_, i) => state.teams[i] ?? createTeam(i + 1));
       return applySchedule({
         ...state,
         teams,
-        duels: emptyDuels(count),
+        duels: emptyDuels(count, state.settings.format),
         settings: { ...state.settings, teamCount: count, courts: fitCourts(state.settings.courts, courtCount(count)) },
-        roundClosed: [false, false, false],
+        roundClosed: [false, false, false, false],
         round3Edited: false,
         manualOrder: {},
+      });
+    }
+
+    case "setFormat": {
+      if (action.format === state.settings.format) return state;
+      // A new format means a new schedule: results are cleared, teams and players are kept.
+      const s = specOf(action.format);
+      const count = s.teamCounts.includes(state.teams.length as TeamCount)
+        ? (state.teams.length as TeamCount)
+        : s.teamCounts[0];
+      const teams = Array.from({ length: count }, (_, i) => state.teams[i] ?? createTeam(i + 1));
+      return applySchedule({
+        ...state,
+        teams,
+        duels: emptyDuels(count, s),
+        settings: {
+          ...state.settings,
+          format: s.id,
+          teamCount: count,
+          courts: fitCourts(state.settings.courts, courtCount(count)),
+          matchMinutes: [...s.defaultMatchMinutes],
+          schedule: structuredClone(s.defaultSchedule),
+        },
+        roundClosed: [false, false, false, false],
+        round3Edited: false,
+        manualOrder: {},
+        roundClock: freshRoundClock(1),
       });
     }
 
@@ -181,19 +216,20 @@ function apply(state: TournamentState, action: Action, now: number): TournamentS
         ...state,
         round3Edited: true,
         duels: state.duels.map((d) =>
-          d.round === 3 && d.courtIndex === action.courtIndex
+          d.round === spec(state).finalRound && d.courtIndex === action.courtIndex
             ? { ...d, [action.side === "a" ? "teamA" : "teamB"]: action.teamId }
             : d,
         ),
       };
 
     case "regenerateRound3": {
-      const { pairs } = round3Pairings(state);
+      const { pairs } = finalPairings(state);
+      const { finalRound } = spec(state);
       return {
         ...state,
         round3Edited: false,
         duels: state.duels.map((d) => {
-          if (d.round !== 3 || duelHasStarted(d)) return d;
+          if (d.round !== finalRound || duelHasStarted(d)) return d;
           const [teamA, teamB] = pairs[d.courtIndex] ?? [null, null];
           return { ...d, teamA, teamB };
         }),
@@ -236,12 +272,12 @@ function apply(state: TournamentState, action: Action, now: number): TournamentS
     case "clockRestore":
       return { ...state, roundClock: action.clock };
     case "reset":
-      return createInitialState(now);
+      return createInitialState(now, undefined, state.settings.format);
   }
 }
 
 export function reducer(state: TournamentState, action: Action, now = Date.now()): TournamentState {
-  const next = action.type === "import" ? action.state : syncRound3(apply(state, action, now));
+  const next = action.type === "import" ? action.state : syncFinalRound(apply(state, action, now));
   if (next === state) return state;
   // Always raise the revision above the previous one so other tabs pick up the change.
   return { ...next, rev: Math.max(state.rev, next.rev) + 1, updatedAt: now };

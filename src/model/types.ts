@@ -1,14 +1,28 @@
 // Tournament data model. Everything that is persisted lives in `TournamentState`.
 
 export type Gender = "F" | "M";
-export type RoundNo = 1 | 2 | 3;
+export type RoundNo = 1 | 2 | 3 | 4;
 export type Side = "a" | "b";
 
-/** Order of the four matches of a duel. */
-export const MATCH_TYPES = ["women", "men", "mixed1", "mixed2"] as const;
+/**
+ * Every kind of match a duel can hold. Which ones a duel plays, and in which order,
+ * is set by the format (see `formatSpec.ts`).
+ * mixed1 = man 1 + woman 1, mixed2 = man 2 + woman 2,
+ * mixed3 = man 1 + woman 2, mixed4 = man 2 + woman 1.
+ */
+export const MATCH_TYPES = ["women", "men", "mixed1", "mixed2", "mixed3", "mixed4"] as const;
 export type MatchType = (typeof MATCH_TYPES)[number];
 
-export const ROUNDS: readonly RoundNo[] = [1, 2, 3];
+/** Every round any format can have. A format plays a prefix of this list. */
+export const ROUNDS: readonly RoundNo[] = [1, 2, 3, 4];
+
+/**
+ * How the tournament is played.
+ * - tennessee: 3 rounds, 4 matches per duel, the champion has the most points.
+ * - groups: 2 groups of 4, 3 group rounds, then a placement round (1st v 1st …), 6 matches per duel.
+ */
+export const FORMAT_IDS = ["tennessee", "groups"] as const;
+export type FormatId = (typeof FORMAT_IDS)[number];
 
 /** Team counts the schedule supports. Each duel needs a court, so courts = teams / 2. */
 export const TEAM_COUNTS = [4, 6, 8, 10] as const;
@@ -53,6 +67,8 @@ export interface ScheduleItem {
 }
 
 export interface Settings {
+  /** Tournament format; decides rounds, matches per duel and how the winner is found. */
+  format: FormatId;
   title: string;
   subtitle: string;
   date: string;
@@ -62,13 +78,13 @@ export interface Settings {
   courts: number[];
   /** Club or event logo as a data URL; null falls back to the app's own mark. */
   logo: string | null;
-  /** Match length in minutes per round (index 0 = round 1). */
-  matchMinutes: [number, number, number];
+  /** Match length in minutes per round (index 0 = round 1). Always 4 entries; a format uses its own rounds. */
+  matchMinutes: [number, number, number, number];
   schedule: ScheduleItem[];
 }
 
 /** Contexts in which the organiser breaks ties by hand. */
-export type RankingContext = "qualifying" | "overall";
+export type RankingContext = "qualifying" | "overall" | "groupA" | "groupB";
 
 export interface TournamentState {
   version: 1;
@@ -78,8 +94,9 @@ export interface TournamentState {
   settings: Settings;
   teams: Team[];
   duels: Duel[];
-  roundClosed: [boolean, boolean, boolean];
-  /** true once the round 3 pairings were edited by hand. */
+  /** One flag per round (always 4); a format only uses its own rounds. */
+  roundClosed: [boolean, boolean, boolean, boolean];
+  /** true once the final round's pairings (round 3, or the placement round) were edited by hand. */
   round3Edited: boolean;
   /** Manual order (team ids), used as the last tie-breaker. */
   manualOrder: Partial<Record<RankingContext, number[]>>;

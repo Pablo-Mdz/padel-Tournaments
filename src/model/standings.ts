@@ -1,4 +1,5 @@
-import { courtCount, duelHasStarted, duelTotals, teamIds } from "./tournament";
+import { spec } from "./formatSpec";
+import { GroupId, courtCount, duelHasStarted, duelTotals, duelsOfRound, groupTeams, teamIds } from "./tournament";
 import { Duel, MATCH_TYPES, MatchType, RankingContext, RoundNo, TournamentState } from "./types";
 
 export interface StandingRow {
@@ -178,43 +179,146 @@ export function rankTeams(
   return rows;
 }
 
-/** Qualifying table – rounds 1 and 2 only; it builds the round 3 pairings. */
+/**
+ * Qualifying table – the rounds before the final round (Tennessee: rounds 1–2).
+ * It builds the final round's pairings. In the groups format use `groupStandings`.
+ */
 export function qualifyingStandings(state: TournamentState): StandingRow[] {
-  return rankTeams(state, teamIds(state), [1, 2], "qualifying");
+  return rankTeams(state, teamIds(state), spec(state).qualifyingRounds, "qualifying");
 }
 
-/** Overall ranking over all three rounds – decides the champion. */
-export function overallStandings(state: TournamentState): StandingRow[] {
-  return rankTeams(state, teamIds(state), [1, 2, 3], "overall");
+/** Table of one group over the group rounds (groups format). */
+export function groupStandings(state: TournamentState, group: GroupId): StandingRow[] {
+  return rankTeams(state, groupTeams(state, group), spec(state).qualifyingRounds, group === "A" ? "groupA" : "groupB");
 }
 
 /**
- * Round 3 pairings: the qualifying table decides them, best against second best.
- * 1st–2nd on the first court, 3rd–4th on the next, and so on, so the title is
- * played out on court one.
+ * Overall ranking – decides the champion.
+ * Tennessee: total points over all three rounds.
+ * Groups: the placement round decides places 1–8 (see `placementStandings`).
  */
-export function round3Pairings(state: TournamentState): {
+export function overallStandings(state: TournamentState): StandingRow[] {
+  const s = spec(state);
+  if (s.groups) return placementStandings(state);
+  return rankTeams(state, teamIds(state), s.rounds, "overall");
+}
+
+/**
+ * Groups format: the duel on the k-th court of the placement round is for places
+ * 2k+1 and 2k+2 (1st v 1st for the title, 2nd v 2nd for 3rd place, …).
+ * The team with more points in that duel takes the better place; a drawn duel goes
+ * to the team with more group-stage points, then the better difference, then the
+ * organiser's order. Until the placement duels are set, teams are listed by group
+ * position (1st of A, 1st of B, 2nd of A, …).
+ */
+export function placementStandings(state: TournamentState): StandingRow[] {
+  const s = spec(state);
+  const allStats = computeStats(state, s.rounds);
+  const groupStats = computeStats(state, s.qualifyingRounds);
+  const manual = state.manualOrder.overall ?? [];
+  const finals = duelsOfRound(state, s.finalRound);
+  const setUp = finals.length > 0 && finals.every((d) => d.teamA != null && d.teamB != null);
+
+  // Blocks of two teams fighting for neighbouring places, best block first.
+  let blocks: number[][];
+  if (setUp) {
+    blocks = finals.map((d) => [d.teamA!, d.teamB!]);
+  } else {
+    const a = groupStandings(state, "A");
+    const b = groupStandings(state, "B");
+    blocks = Array.from({ length: Math.max(a.length, b.length) }, (_, i) =>
+      [a[i]?.teamId, b[i]?.teamId].filter((id): id is number => id != null),
+    );
+  }
+
+  const rows: StandingRow[] = [];
+  const st = (id: number) => allStats.get(id) ?? emptyStats();
+  const gs = (id: number) => groupStats.get(id) ?? emptyStats();
+  for (let k = 0; k < blocks.length; k++) {
+    const block = blocks[k];
+    const duel = setUp ? finals[k] : null;
+    const pts = (id: number) => {
+      if (!duel) return gs(id).pf;
+      const tot = duelTotals(duel);
+      return duel.teamA === id ? tot.a : tot.b;
+    };
+    const key = (id: number) => [pts(id), gs(id).pf, gs(id).pf - gs(id).pa];
+    const sorted = [...block].sort((x, y) => {
+      const kx = key(x);
+      const ky = key(y);
+      return ky[0] - kx[0] || ky[1] - kx[1] || ky[2] - kx[2] || x - y;
+    });
+    const tied = sorted.length === 2 && key(sorted[0]).join() === key(sorted[1]).join();
+    let ordered = sorted;
+    let unresolved = false;
+    let manualTie = false;
+    if (tied) {
+      if (sorted.every((id) => manual.includes(id))) {
+        ordered = [...sorted].sort((x, y) => manual.indexOf(x) - manual.indexOf(y));
+        manualTie = true;
+      } else {
+        // Only worth an alarm once the duel deciding these places is over.
+        unresolved = duel ? duel.closed : false;
+      }
+    }
+    for (const id of ordered) {
+      const x = st(id);
+      rows.push({
+        teamId: id,
+        rank: rows.length + 1,
+        ...x,
+        diff: x.pf - x.pa,
+        unresolvedTie: unresolved,
+        manualTie,
+        tiedWith: tied ? sorted : [id],
+      });
+    }
+  }
+  return rows;
+}
+
+/**
+ * Pairings of the final round.
+ * Tennessee (round 3): best against second best – 1st–2nd on the first court,
+ * 3rd–4th on the next, and so on, so the title is played out on court one.
+ * Groups (placement round): 1st A v 1st B on the first court, 2nd v 2nd, …
+ */
+export function finalPairings(state: TournamentState): {
   pairs: Array<[number | null, number | null]>;
   unresolved: boolean;
 } {
+  const courts = courtCount(state.teams.length);
+  if (spec(state).groups) {
+    const a = groupStandings(state, "A");
+    const b = groupStandings(state, "B");
+    const pairs: Array<[number | null, number | null]> = Array.from({ length: courts }, (_, i) => [
+      a[i]?.teamId ?? null,
+      b[i]?.teamId ?? null,
+    ]);
+    return { pairs, unresolved: [...a, ...b].some((r) => r.unresolvedTie) };
+  }
   const table = qualifyingStandings(state);
-  const pairs: Array<[number | null, number | null]> = Array.from(
-    { length: courtCount(state.teams.length) },
-    (_, i) => [table[i * 2]?.teamId ?? null, table[i * 2 + 1]?.teamId ?? null],
-  );
+  const pairs: Array<[number | null, number | null]> = Array.from({ length: courts }, (_, i) => [
+    table[i * 2]?.teamId ?? null,
+    table[i * 2 + 1]?.teamId ?? null,
+  ]);
   return { pairs, unresolved: table.some((r) => r.unresolvedTie) };
 }
 
+/** @deprecated kept for older imports; use `finalPairings`. */
+export const round3Pairings = finalPairings;
+
 export interface TeamBreakdown {
   teamId: number;
-  byRound: [number, number, number];
+  /** Points per round of the format (index 0 = round 1). */
+  byRound: number[];
   byType: Record<MatchType, number>;
   against: number;
 }
 
 /** Points per round and per match type for the final report. */
 export function teamBreakdown(state: TournamentState, teamId: number): TeamBreakdown {
-  const byRound: [number, number, number] = [0, 0, 0];
+  const byRound: number[] = spec(state).rounds.map(() => 0);
   const byType = Object.fromEntries(MATCH_TYPES.map((t) => [t, 0])) as Record<MatchType, number>;
   let against = 0;
   for (const d of state.duels) {

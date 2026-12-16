@@ -27,8 +27,17 @@ Netlify via `public/_redirects`); `#/display` works on any host.
 
 ## Tournament formats
 
-`src/formats/` holds one format per file — today only the **Tennessee Tournament**
-(teams of four, duels of four matches, a winner on points rather than duels won).
+`src/formats/` holds one format per file, picked in Setup:
+
+- **Tennessee Tournament** – teams of four, duels of four matches, 3 rounds, a winner on
+  points rather than duels won.
+- **Groups + placement** – 8 teams in two groups of four. Duels of six matches (women, men
+  and all four mixed pairs, so nobody can pick their strongest mixed pairs). Three group
+  rounds (round robin), then a placement round: 1st A v 1st B for the title, 2nd v 2nd for
+  3rd place, and so on. A drawn placement duel goes to the team with more group points.
+
+The structural rules of each format (rounds, matches per duel, team counts, defaults) live
+in `src/model/formatSpec.ts`.
 A format owns its name and its rules text, which is written from the live settings so
 the rules page and the printed poster always match the tournament that is set up.
 Sections marked `poster: true` are the ones that go on the poster. Further formats are meant

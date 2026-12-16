@@ -11,7 +11,7 @@ import { useTournament } from "../store/store";
  */
 export default function RulesPage() {
   const state = useTournament();
-  const format = currentFormat();
+  const format = currentFormat(state);
   const sections = format.rules(state);
   const url = appUrl();
 

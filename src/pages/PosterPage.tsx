@@ -10,7 +10,7 @@ import { useTournament } from "../store/store";
  */
 export default function PosterPage() {
   const state = useTournament();
-  const format = currentFormat();
+  const format = currentFormat(state);
   const sections = format.rules(state).filter((s) => s.poster);
   const { settings } = state;
   const url = appUrl();

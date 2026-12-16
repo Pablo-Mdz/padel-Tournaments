@@ -3,7 +3,9 @@ import CourtCard from "../components/CourtCard";
 import RoundClock, { RoundClockBadge } from "../components/RoundClock";
 import { Icon, Notice, Num, PageTitle, Segmented, stagger } from "../components/ui";
 import { t } from "../i18n/texts";
-import { round3Pairings } from "../model/standings";
+import { spec } from "../model/formatSpec";
+import { roundName } from "../model/labels";
+import { finalPairings } from "../model/standings";
 import {
   activeRound,
   courtLabelNumber,
@@ -15,7 +17,7 @@ import {
   lineup,
   teamById,
 } from "../model/tournament";
-import { Duel, ROUNDS, RoundNo, Side, TournamentState } from "../model/types";
+import { Duel, RoundNo, Side, TournamentState } from "../model/types";
 import { historyCourt, pushHistory } from "../router";
 import { useSessionState } from "../store/hooks";
 import { dispatch, useReadOnly, useTournament } from "../store/store";
@@ -44,7 +46,9 @@ function sessionCourt(): number | null {
 
 export default function ScoringPage() {
   const state = useTournament();
-  const [round, setRound] = useSessionState<RoundNo>("ui:round", activeRound(state));
+  const [savedRound, setRound] = useSessionState<RoundNo>("ui:round", activeRound(state));
+  // A round remembered from another format falls back to the round being played.
+  const round = spec(state).rounds.includes(savedRound) ? savedRound : activeRound(state);
   // The open court lives in the browser history, so the tablet's back button closes it.
   const [courtIndex, setCourtIndexState] = useState<number | null>(() => historyCourt() ?? sessionCourt());
   const setCourtIndex = (i: number | null) => {
@@ -100,7 +104,7 @@ export default function ScoringPage() {
   return (
     <div className="flex flex-col gap-5">
       <RoundBar key={round} state={state} round={round} setRound={setRound} readOnly={readOnly} />
-      {round === 3 && !readOnly && <Round3Editor state={state} />}
+      {round === spec(state).finalRound && !readOnly && <FinalRoundEditor state={state} />}
       {!readOnly && <p className="-mt-1 px-1 text-[15px] text-ink2">{t.scoring.pickCourt}</p>}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         {duels.map((d, i) => (
@@ -128,28 +132,30 @@ function RoundBar({
   setRound: (r: RoundNo) => void;
   readOnly: boolean;
 }) {
+  const fs = spec(state);
   const closed = state.roundClosed[round - 1];
   const openDuels = duelsOfRound(state, round).filter((d) => !d.closed).length;
   const [confirming, setConfirming] = useState(false);
+  const last = fs.rounds[fs.rounds.length - 1];
 
   const closeRound = () => {
     dispatch({ type: "closeRound", round });
     setConfirming(false);
-    if (round < 3) setRound((round + 1) as RoundNo);
+    if (round < last) setRound((round + 1) as RoundNo);
   };
 
   const roundTabs = (
     <Segmented<RoundNo>
-      label={t.round(round)}
+      label={roundName(state, round)}
       size="lg"
       className="w-full sm:max-w-[480px]"
       value={round}
       onChange={setRound}
-      options={ROUNDS.map((r) => ({
+      options={fs.rounds.map((r) => ({
         value: r,
         label: (
           <>
-            {t.round(r)}
+            {fs.groups && r === fs.finalRound ? t.placementShort : t.round(r)}
             {state.roundClosed[r - 1] && <Icon name="check" className="h-4 w-4 text-good" label={t.scoring.roundClosed} />}
           </>
         ),
@@ -164,7 +170,7 @@ function RoundBar({
         <div className="flex min-w-0 flex-1 flex-col gap-4">
           <PageTitle
             title={t.nav.scoring}
-            subtitle={`${t.round(round)} · ${state.settings.matchMinutes[round - 1]} min${closed ? ` · ${t.scoring.roundClosed}` : ""}`}
+            subtitle={`${roundName(state, round)} · ${state.settings.matchMinutes[round - 1]} min${closed ? ` · ${t.scoring.roundClosed}` : ""}`}
           />
           {roundTabs}
         </div>
@@ -197,25 +203,31 @@ function RoundBar({
           }
         >
           {t.scoring.confirmCloseRound(round, openDuels)}
-          {round === 2 && <span className="block text-[13px] text-ink2">{t.scoring.confirmCloseRound2Extra}</span>}
+          {round === fs.finalRound - 1 && (
+            <span className="block text-[13px] text-ink2">
+              {fs.groups ? t.scoring.confirmCloseGroupsExtra : t.scoring.confirmCloseRound2Extra}
+            </span>
+          )}
         </Notice>
       )}
     </div>
   );
 }
 
-function Round3Editor({ state }: { state: TournamentState }) {
-  const duels = duelsOfRound(state, 3);
-  const { unresolved } = round3Pairings(state);
-  const ready = state.roundClosed[1];
+function FinalRoundEditor({ state }: { state: TournamentState }) {
+  const fs = spec(state);
+  const duels = duelsOfRound(state, fs.finalRound);
+  const { unresolved } = finalPairings(state);
+  const ready = state.roundClosed[fs.finalRound - 2];
+  const txt = fs.groups ? { ...t.round3, ...t.placement } : t.round3;
 
   return (
     <section className="card anim-rise flex flex-col gap-4 p-4 sm:p-5">
       <div className="flex flex-wrap items-center gap-2">
         <div className="mr-auto">
-          <h2 className="text-[22px] font-bold tracking-tight">{t.round3.title}</h2>
+          <h2 className="text-[22px] font-bold tracking-tight">{txt.title}</h2>
           <p className="text-[13px] text-ink2">
-            {!ready ? t.round3.notYet : state.round3Edited ? t.round3.edited : t.round3.auto}
+            {!ready ? txt.notYet : state.round3Edited ? txt.edited : txt.auto}
           </p>
         </div>
         {ready && (
@@ -225,7 +237,7 @@ function Round3Editor({ state }: { state: TournamentState }) {
           </button>
         )}
       </div>
-      {ready && unresolved && <Notice tone="bad">{t.round3.unresolved}</Notice>}
+      {ready && unresolved && <Notice tone="bad">{txt.unresolved}</Notice>}
       <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
         {duels.map((d) => {
           const locked = duelHasStarted(d);
@@ -256,6 +268,11 @@ function Round3Editor({ state }: { state: TournamentState }) {
             <div key={d.id} className="flex items-center gap-2 rounded-2xl bg-fill/[0.07] p-2">
               <span className="eyebrow w-[72px] shrink-0 pl-1 !text-tint">
                 {t.court(courtLabelNumber(state, d.courtIndex))}
+                {fs.groups && (
+                  <span className="block text-[11px] normal-case tracking-normal text-ink2">
+                    {t.places(d.courtIndex * 2 + 1, d.courtIndex * 2 + 2)}
+                  </span>
+                )}
               </span>
               {select("a", d.teamA)}
               <span className="text-[13px] text-ink2">{t.vs}</span>
@@ -306,7 +323,14 @@ function DuelView({
         />
       </div>
 
-      <PageTitle title={t.court(courtLabelNumber(state, duel.courtIndex))} subtitle={t.round(duel.round)} />
+      <PageTitle
+        title={t.court(courtLabelNumber(state, duel.courtIndex))}
+        subtitle={
+          spec(state).groups && duel.round === spec(state).finalRound
+            ? `${roundName(state, duel.round)} · ${t.places(duel.courtIndex * 2 + 1, duel.courtIndex * 2 + 2)}`
+            : roundName(state, duel.round)
+        }
+      />
 
       {/* Duel score – the club's navy, always visible while scrolling */}
       <div className="sticky top-[calc(8px+env(safe-area-inset-top))] z-20 overflow-hidden rounded-[22px] bg-navy px-4 py-3 text-white shadow-[0_14px_36px_-16px_rgb(1_19_91/0.7)] sm:px-6">
@@ -504,7 +528,7 @@ function FinalRow({
   const m = duel.matches[index];
   const lead = leader(m.score);
   const set = (a: number, b: number) => dispatch({ type: "setScore", duelId: duel.id, matchIndex: index, a, b });
-  const players = [lineup(teamById(state, duel.teamA), index), lineup(teamById(state, duel.teamB), index)];
+  const players = [lineup(teamById(state, duel.teamA), m.type), lineup(teamById(state, duel.teamB), m.type)];
   const input = (side: "a" | "b") => (
     <input
       type="number"
@@ -559,7 +583,8 @@ function FinalRow({
 /** Point-by-point counter for when someone scores live at the court. */
 function LiveEntry({ state, duel }: { state: TournamentState; duel: Duel }) {
   const running = currentMatchIndex(duel);
-  const [selected, setSelected] = useState(running >= 0 ? running : 3);
+  const lastMatch = duel.matches.length - 1;
+  const [selected, setSelected] = useState(running >= 0 ? running : lastMatch);
   const match = duel.matches[selected];
   const teamA = teamById(state, duel.teamA);
   const teamB = teamById(state, duel.teamB);
@@ -568,13 +593,13 @@ function LiveEntry({ state, duel }: { state: TournamentState; duel: Duel }) {
 
   const closeMatch = () => {
     dispatch({ type: "closeMatch", ...ids });
-    if (selected < 3) setSelected(selected + 1);
+    if (selected < lastMatch) setSelected(selected + 1);
   };
 
   return (
     <>
-      {/* The four matches */}
-      <div className="grid grid-cols-4 gap-2">
+      {/* The matches of the duel: four in a row, or six in two rows */}
+      <div className={`grid gap-2 ${duel.matches.length > 4 ? "grid-cols-3" : "grid-cols-4"}`}>
         {duel.matches.map((m, i) => {
           const status = m.closed ? t.scoring.closed : i === running ? t.scoring.running : t.scoring.upcoming;
           const active = i === selected;
@@ -610,7 +635,7 @@ function LiveEntry({ state, duel }: { state: TournamentState; duel: Duel }) {
       <div className="grid grid-cols-1 gap-4 md:grid-cols-[1fr_minmax(240px,280px)_1fr]">
         <ScorePanel
           name={teamA?.name}
-          players={lineup(teamA, selected)}
+          players={lineup(teamA, match.type)}
           score={match.score.a}
           isLead={matchLead === "a"}
           onAdd={(delta) => dispatch({ type: "addPoints", ...ids, side: "a", delta })}
@@ -629,7 +654,7 @@ function LiveEntry({ state, duel }: { state: TournamentState; duel: Duel }) {
         </div>
         <ScorePanel
           name={teamB?.name}
-          players={lineup(teamB, selected)}
+          players={lineup(teamB, match.type)}
           score={match.score.b}
           isLead={matchLead === "b"}
           onAdd={(delta) => dispatch({ type: "addPoints", ...ids, side: "b", delta })}

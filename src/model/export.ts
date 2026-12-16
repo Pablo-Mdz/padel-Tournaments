@@ -1,7 +1,9 @@
 import { t } from "../i18n/texts";
+import { spec } from "./formatSpec";
+import { roundName } from "./labels";
 import { overallStandings, teamBreakdown } from "./standings";
 import { courtLabelNumber, teamById } from "./tournament";
-import { MATCH_TYPES, TournamentState } from "./types";
+import { TournamentState } from "./types";
 
 function csvCell(v: string | number): string {
   const s = String(v);
@@ -14,6 +16,7 @@ export function toCsv(rows: Array<Array<string | number>>): string {
 
 /** Final ranking 1–8 with points per round and per match type. */
 export function standingsCsv(state: TournamentState): string {
+  const { rounds, matchTypes } = spec(state);
   const header = [
     t.csv.rank,
     t.csv.team,
@@ -24,10 +27,8 @@ export function standingsCsv(state: TournamentState): string {
     t.csv.pf,
     t.csv.pa,
     t.csv.diff,
-    t.round(1),
-    t.round(2),
-    t.round(3),
-    ...MATCH_TYPES.map((m) => t.matchTypes[m]),
+    ...rounds.map((r) => roundName(state, r)),
+    ...matchTypes.map((m) => t.matchTypes[m]),
   ];
   const rows = overallStandings(state).map((r) => {
     const team = teamById(state, r.teamId);
@@ -43,7 +44,7 @@ export function standingsCsv(state: TournamentState): string {
       r.pa,
       r.diff,
       ...b.byRound,
-      ...MATCH_TYPES.map((m) => b.byType[m]),
+      ...matchTypes.map((m) => b.byType[m]),
     ];
   });
   return toCsv([header, ...rows]);
@@ -102,8 +103,8 @@ export function resultsJson(state: TournamentState): string {
       pointsFor: r.pf,
       pointsAgainst: r.pa,
       difference: r.diff,
-      pointsByRound: { round1: b.byRound[0], round2: b.byRound[1], round3: b.byRound[2] },
-      pointsByMatchType: b.byType,
+      pointsByRound: Object.fromEntries(spec(state).rounds.map((r, i) => [`round${r}`, b.byRound[i]])),
+      pointsByMatchType: Object.fromEntries(spec(state).matchTypes.map((m) => [m, b.byType[m]])),
     };
   });
   return JSON.stringify({ event: state.settings, standings: report, tournament: state }, null, 2);
